@@ -59,4 +59,22 @@ interface Api {
 
     @POST("users")
     suspend fun createUser(@Body body: CreateUserBody)
+
+    @PATCH("users/{id}")
+    suspend fun updateUser(@Path("id") id: String, @Body body: UpdateUserBody)
+
+    @DELETE("users/{id}")
+    suspend fun deleteUser(@Path("id") id: String)
+
+    @DELETE("inspections/{id}")
+    suspend fun deleteInspection(@Path("id") id: String)
+
+    @POST("inspections/{id}/report")
+    suspend fun generateReport(@Path("id") id: String, @Query("lang") lang: String)
+
+    @POST("inspections/{id}/email-report")
+    suspend fun emailReport(@Path("id") id: String, @Query("lang") lang: String)
+
+    @POST("inspections/{id}/request-changes")
+    suspend fun requestChanges(@Path("id") id: String, @Body body: RequestChangesBody)
 }
