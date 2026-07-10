@@ -70,7 +70,8 @@ fun AnnotateOverlay(bitmap: Bitmap, onCancel: () -> Unit, onSave: (Bitmap) -> Un
 
     // Full-screen overlay (not a Dialog — dialogs aren't reliably full-screen on
     // Android, which cut off the buttons). systemBarsPadding keeps the bottom row
-    // above the nav bar.
+    // above the nav bar. System back closes the overlay, not the whole screen.
+    androidx.activity.compose.BackHandler { onCancel() }
     Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
                 BoxWithConstraints(

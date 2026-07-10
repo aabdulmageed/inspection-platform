@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
@@ -74,7 +75,7 @@ fun NewInspectionScreen(backend: Backend, onAssign: (String) -> Unit, onBack: ()
                                 )
                             )
                             onAssign(r.id)
-                        } catch (e: Exception) { error = "Couldn't create the draft." }
+                        } catch (e: Exception) { error = Loc.str("Couldn't create the draft.") }
                         busy = false
                     }
                 }) { Text(if (busy) "…" else tr("Next")) }
@@ -99,7 +100,7 @@ fun NewInspectionScreen(backend: Backend, onAssign: (String) -> Unit, onBack: ()
             }
             coords?.let { Text(tr("📍 %.5f, %.5f").format(it.first, it.second), color = Color.Gray, style = MaterialTheme.typography.bodySmall) }
 
-            EnumDropdown("Type", PROPERTY_TYPES, propertyType, ::propertyTypeLabel) { propertyType = it }
+            EnumDropdown(tr("Type"), PROPERTY_TYPES, propertyType, ::propertyTypeLabel) { propertyType = it }
             OutlinedTextField(inspectionType, { inspectionType = it }, label = { Text(tr("Inspection type")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             error?.let { Text(it, color = IssueRed, style = MaterialTheme.typography.bodySmall) }
         }
@@ -182,7 +183,7 @@ fun AssignTeamScreen(backend: Backend, id: String, onDone: () -> Unit, onBack: (
                                 .map { (d, i) -> AssignInput(d, i) }
                             backend.api.assignTeam(id, AssignTeamBody(scheduledAt = date, assignments = assignments))
                             onDone()
-                        } catch (e: Exception) { error = "Couldn't save the assignment." }
+                        } catch (e: Exception) { error = Loc.str("Couldn't save the assignment.") }
                         busy = false
                     }
                 }) { Text(if (busy) tr("Saving…") else tr("Save")) }
@@ -194,7 +195,32 @@ fun AssignTeamScreen(backend: Backend, id: String, onDone: () -> Unit, onBack: (
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(tr("Schedule"), fontWeight = FontWeight.Bold)
-            OutlinedTextField(date, { date = it }, label = { Text(tr("Date (YYYY-MM-DD)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            var showDatePicker by remember { mutableStateOf(false) }
+            OutlinedTextField(
+                date, {}, readOnly = true, singleLine = true,
+                label = { Text(tr("Date")) },
+                trailingIcon = { IconButton(onClick = { showDatePicker = true }) { Icon(Icons.Default.DateRange, null) } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (showDatePicker) {
+                val pickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = runCatching {
+                        LocalDate.parse(date).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+                    }.getOrNull()
+                )
+                DatePickerDialog(
+                    onDismissRequest = { showDatePicker = false },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pickerState.selectedDateMillis?.let { ms ->
+                                date = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
+                            }
+                            showDatePicker = false
+                        }) { Text(tr("Save")) }
+                    },
+                    dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tr("Cancel")) } },
+                ) { DatePicker(state = pickerState) }
+            }
 
             Text(tr("Assign inspectors"), fontWeight = FontWeight.Bold)
             DISCIPLINES.forEach { d ->
@@ -289,11 +315,12 @@ private fun AddUserDialog(backend: Backend, onDismiss: () -> Unit, onCreated: ()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text(tr("Name")) }, singleLine = true)
                 OutlinedTextField(email, { email = it }, label = { Text(tr("Email")) }, singleLine = true)
-                OutlinedTextField(password, { password = it }, label = { Text(tr("Password (min 6)")) }, singleLine = true)
-                EnumDropdown("Role", listOf("INSPECTOR", "MANAGER", "ADMIN"), role,
+                OutlinedTextField(password, { password = it }, label = { Text(tr("Password (min 6)")) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
+                EnumDropdown(tr("Role"), listOf("INSPECTOR", "MANAGER", "ADMIN"), role,
                     { it.lowercase().replaceFirstChar { c -> c.uppercase() } }) { role = it }
                 if (role == "INSPECTOR") {
-                    EnumDropdown("Discipline", DISCIPLINES, discipline, ::disciplineLabel) { discipline = it }
+                    EnumDropdown(tr("Discipline"), DISCIPLINES, discipline, ::disciplineLabel) { discipline = it }
                 }
                 error?.let { Text(it, color = IssueRed, style = MaterialTheme.typography.bodySmall) }
             }
@@ -306,7 +333,7 @@ private fun AddUserDialog(backend: Backend, onDismiss: () -> Unit, onCreated: ()
                         backend.api.createUser(CreateUserBody(name.trim(), email.trim(), password, role,
                             if (role == "INSPECTOR") discipline else null))
                         onCreated()
-                    } catch (e: Exception) { error = "Couldn't create the user." }
+                    } catch (e: Exception) { error = Loc.str("Couldn't create the user.") }
                     busy = false
                 }
             }) { Text(if (busy) "…" else tr("Create")) }

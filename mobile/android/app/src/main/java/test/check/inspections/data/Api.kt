@@ -41,6 +41,12 @@ interface Api {
     @POST("rooms/{id}/items")
     suspend fun addCheck(@Path("id") roomId: String, @Body body: AddItemBody)
 
+    @DELETE("rooms/{id}")
+    suspend fun deleteRoom(@Path("id") id: String)
+
+    @DELETE("items/{id}")
+    suspend fun deleteItem(@Path("id") id: String)
+
     // Staff (ADMIN / MANAGER)
     @GET("users")
     suspend fun users(): List<UserRef>

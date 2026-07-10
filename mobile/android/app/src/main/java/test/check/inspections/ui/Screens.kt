@@ -128,15 +128,13 @@ fun HomeScreen(
     val isStaff = user?.role == "ADMIN" || user?.role == "MANAGER"
     var items by remember { mutableStateOf<List<InspectionSummary>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var date by remember { mutableStateOf(java.time.LocalDate.now()) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(date) {
         loading = true
         items = try {
-            if (isInspector) {
-                val today = java.time.LocalDate.now().toString()
-                backend.api.agenda(today)
-            } else backend.api.inspections()
+            if (isInspector) backend.api.agenda(date.toString()) else backend.api.inspections()
         } catch (e: Exception) { emptyList() }
         loading = false
     }
@@ -158,6 +156,21 @@ fun HomeScreen(
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             SyncBanner(backend)
+            // Inspectors can browse their agenda by date (like web/iOS).
+            if (isInspector) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { date = date.minusDays(1) }) { Icon(Icons.Default.ChevronLeft, "previous day") }
+                    Text(
+                        date.format(java.time.format.DateTimeFormatter.ofPattern(
+                            "EEE, d MMM yyyy", java.util.Locale(if (Loc.lang == "ar") "ar" else "en"))),
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { date = date.plusDays(1) }) { Icon(Icons.Default.ChevronRight, "next day") }
+                    TextButton(onClick = { date = java.time.LocalDate.now() }) { Text(tr("Today")) }
+                }
+            }
             if (loading) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             } else {
@@ -229,6 +242,11 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
     var signing by remember { mutableStateOf(false) }
     var showAddRoom by remember { mutableStateOf(false) }
     var showAddCheck by remember { mutableStateOf(false) }
+    var lightboxUrl by remember { mutableStateOf<String?>(null) }
+    var confirmPhotoId by remember { mutableStateOf<String?>(null) }
+    var confirmRoomId by remember { mutableStateOf<String?>(null) }
+    var confirmItemId by remember { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -257,6 +275,21 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
             r.copy(items = r.items.map { it.copy(photos = it.photos.map { p -> if (p.id == photoId) p.copy(note = note) else p }) })
         })
     }
+    fun patchNoteLocal(itemId: String, note: String) {
+        val cur = detail ?: return
+        detail = cur.copy(rooms = cur.rooms.map { r ->
+            r.copy(items = r.items.map { if (it.id == itemId) it.copy(note = note) else it })
+        })
+    }
+    // Run a write; surface failures instead of swallowing them, then refresh.
+    fun runApi(block: suspend () -> Unit) {
+        scope.launch {
+            try { block() } catch (e: Exception) {
+                snackbar.showSnackbar(Loc.str("Couldn't save — check your connection."))
+            }
+            if (backend.online.value) reload()
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok) cameraUri?.let { pendingBitmap = decodeBitmap(context, it) }
@@ -268,10 +301,13 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
     LaunchedEffect(id) { reload() }
 
     val d = detail
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(tr("Inspection")) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
-    }) { pad ->
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(title = { Text(tr("Inspection")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
+        },
+    ) { pad ->
         if (d == null) { Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) { CircularProgressIndicator() }; return@Scaffold }
 
         val locked = d.status == "COMPLETED" || d.status == "REPORTED"
@@ -300,6 +336,20 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                 if (locked) Text(tr("🔒 Approved & locked"), color = Green, fontWeight = FontWeight.Bold)
             } }
 
+            // Manager feedback (request-changes comments) — inspectors need to see these.
+            if (d.reviewComments.isNotEmpty()) {
+                Text(tr("Review comments"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                d.reviewComments.forEach { c ->
+                    Card { Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.authorName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            c.discipline?.let { Text(disciplineLabel(it), color = Color.Gray, style = MaterialTheme.typography.labelSmall) }
+                        }
+                        Text(c.text)
+                    } }
+                }
+            }
+
             // Room chips
             if (rooms.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -317,7 +367,15 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
 
             // Active room items
             room?.let { rm ->
-                Text(rm.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(rm.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    if (canContribute) {
+                        IconButton(onClick = { confirmRoomId = rm.id }) {
+                            Icon(Icons.Default.Delete, tr("Delete room"), tint = Color.Gray)
+                        }
+                    }
+                }
                 rm.items.forEach { item ->
                     val editable = !locked && (!isInspector || user?.discipline == item.discipline)
                     Card { Column(Modifier.padding(12.dp)) {
@@ -328,11 +386,34 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                             }
                             StatusMenu(item.status, editable) { s ->
                                 patchStatus(item.id, s)
-                                scope.launch {
-                                    try { backend.api.updateItem(item.id, UpdateItemBody(status = s)) } catch (_: Exception) {}
-                                    if (backend.online.value) reload()
+                                runApi { backend.api.updateItem(item.id, UpdateItemBody(status = s)) }
+                            }
+                            if (editable) {
+                                IconButton(onClick = { confirmItemId = item.id }) {
+                                    Icon(Icons.Default.Delete, tr("Delete check"), tint = Color.Gray)
                                 }
                             }
+                        }
+                        // Check-level note (goes under the check in the PDF report).
+                        if (editable) {
+                            var itemNote by remember(item.id) { mutableStateOf(item.note ?: "") }
+                            OutlinedTextField(
+                                value = itemNote, onValueChange = { itemNote = it },
+                                placeholder = { Text(tr("Add a note…")) },
+                                textStyle = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                    .onFocusChanged { f ->
+                                        if (!f.isFocused && itemNote != (item.note ?: "")) {
+                                            patchNoteLocal(item.id, itemNote)
+                                            scope.launch {
+                                                try { backend.api.updateItem(item.id, UpdateItemBody(note = itemNote)) }
+                                                catch (e: Exception) { snackbar.showSnackbar(Loc.str("Couldn't save — check your connection.")) }
+                                            }
+                                        }
+                                    },
+                            )
+                        } else if (!item.note.isNullOrEmpty()) {
+                            Text(item.note!!, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
                         }
                         if (item.photos.isNotEmpty()) {
                             Row(
@@ -346,18 +427,13 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                                                 model = p.url, contentDescription = null,
                                                 modifier = Modifier.size(width = 96.dp, height = 72.dp)
                                                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                                    .clickable { lightboxUrl = p.url }
                                             )
                                             if (editable) {
                                                 Surface(
                                                     color = IssueRed, shape = androidx.compose.foundation.shape.CircleShape,
                                                     modifier = Modifier.align(Alignment.TopEnd).size(20.dp)
-                                                        .clickable {
-                                                            removePhotoLocal(p.id)
-                                                            scope.launch {
-                                                                try { backend.api.deletePhoto(p.id) } catch (_: Exception) {}
-                                                                if (backend.online.value) reload()
-                                                            }
-                                                        }
+                                                        .clickable { confirmPhotoId = p.id }
                                                 ) {
                                                     Icon(Icons.Default.Close, "Remove photo", tint = Color.White,
                                                         modifier = Modifier.padding(2.dp))
@@ -365,7 +441,8 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                                             }
                                         }
                                         if (editable) {
-                                            var noteText by remember(p.id, p.note) { mutableStateOf(p.note ?: "") }
+                                            // Keyed on id only, so a background reload can't wipe in-progress typing.
+                                            var noteText by remember(p.id) { mutableStateOf(p.note ?: "") }
                                             OutlinedTextField(
                                                 value = noteText,
                                                 onValueChange = { noteText = it },
@@ -377,7 +454,8 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                                                         if (!f.isFocused && noteText != (p.note ?: "")) {
                                                             patchPhotoNoteLocal(p.id, noteText)
                                                             scope.launch {
-                                                                try { backend.api.updatePhotoNote(p.id, UpdatePhotoBody(noteText)) } catch (_: Exception) {}
+                                                                try { backend.api.updatePhotoNote(p.id, UpdatePhotoBody(noteText)) }
+                                                                catch (e: Exception) { snackbar.showSnackbar(Loc.str("Couldn't save — check your connection.")) }
                                                             }
                                                         }
                                                     }
@@ -442,10 +520,7 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
         if (signing) {
             SignatureDialog(onDismiss = { signing = false }) { dataUri ->
                 signing = false
-                scope.launch {
-                    try { backend.api.sign(id, SignBody(dataUri)) } catch (_: Exception) {}
-                    if (backend.online.value) reload()
-                }
+                runApi { backend.api.sign(id, SignBody(dataUri)) }
             }
         }
 
@@ -453,10 +528,7 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
             AnnotateOverlay(bitmap = bmp, onCancel = { pendingBitmap = null }) { flattened ->
                 val target = photoItemId
                 pendingBitmap = null
-                if (target != null) scope.launch {
-                    try { backend.api.uploadPhoto(target, bitmapToPart(flattened)) } catch (_: Exception) {}
-                    if (backend.online.value) reload()
-                }
+                if (target != null) runApi { backend.api.uploadPhoto(target, bitmapToPart(flattened)) }
             }
         }
 
@@ -469,10 +541,7 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                 confirmButton = {
                     TextButton(enabled = name.isNotBlank(), onClick = {
                         val n = name.trim(); showAddRoom = false
-                        scope.launch {
-                            try { backend.api.addRoom(id, AddRoomBody(n)) } catch (_: Exception) {}
-                            if (backend.online.value) reload()
-                        }
+                        runApi { backend.api.addRoom(id, AddRoomBody(n)) }
                     }) { Text(tr("Add")) }
                 },
                 dismissButton = { TextButton(onClick = { showAddRoom = false }) { Text(tr("Cancel")) } }
@@ -506,14 +575,74 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                 confirmButton = {
                     TextButton(enabled = comp.isNotBlank() && targetRoom != null, onClick = {
                         val c = comp.trim(); showAddCheck = false
-                        scope.launch {
-                            try { backend.api.addCheck(targetRoom!!, AddItemBody(c, if (isInspector) null else disc)) } catch (_: Exception) {}
-                            if (backend.online.value) reload()
-                        }
+                        runApi { backend.api.addCheck(targetRoom!!, AddItemBody(c, if (isInspector) null else disc)) }
                     }) { Text(tr("Add")) }
                 },
                 dismissButton = { TextButton(onClick = { showAddCheck = false }) { Text(tr("Cancel")) } }
             )
+        }
+
+        confirmPhotoId?.let { pid ->
+            AlertDialog(
+                onDismissRequest = { confirmPhotoId = null },
+                title = { Text(tr("Delete")) },
+                text = { Text(tr("Remove this photo?")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmPhotoId = null
+                        removePhotoLocal(pid)
+                        runApi { backend.api.deletePhoto(pid) }
+                    }) { Text(tr("Delete")) }
+                },
+                dismissButton = { TextButton(onClick = { confirmPhotoId = null }) { Text(tr("Cancel")) } }
+            )
+        }
+
+        confirmRoomId?.let { rid ->
+            AlertDialog(
+                onDismissRequest = { confirmRoomId = null },
+                title = { Text(tr("Delete room")) },
+                text = { Text(tr("Delete this room and all its checks? This cannot be undone.")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmRoomId = null
+                        activeRoom = null
+                        runApi { backend.api.deleteRoom(rid) }
+                    }) { Text(tr("Delete")) }
+                },
+                dismissButton = { TextButton(onClick = { confirmRoomId = null }) { Text(tr("Cancel")) } }
+            )
+        }
+
+        confirmItemId?.let { iid ->
+            AlertDialog(
+                onDismissRequest = { confirmItemId = null },
+                title = { Text(tr("Delete check")) },
+                text = { Text(tr("Delete this check and its photos? This cannot be undone.")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmItemId = null
+                        runApi { backend.api.deleteItem(iid) }
+                    }) { Text(tr("Delete")) }
+                },
+                dismissButton = { TextButton(onClick = { confirmItemId = null }) { Text(tr("Cancel")) } }
+            )
+        }
+
+        // Full-screen photo viewer; tap or system back to close.
+        lightboxUrl?.let { url ->
+            androidx.activity.compose.BackHandler { lightboxUrl = null }
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.93f))
+                    .clickable { lightboxUrl = null },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = url, contentDescription = null,
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+            }
         }
         }
     }
