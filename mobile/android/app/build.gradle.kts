@@ -15,13 +15,14 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        // Backend on OpenShift (CRC). Device resolves this via the Mac's dnsmasq
-        // (Wi-Fi DNS = Mac LAN IP) and the Mac's :443 forwarder. The CRC ingress
-        // CA is bundled (res/raw/crc_ca.crt) and trusted via network_security_config.
-        // (Emulator alternative: "http://10.0.2.2:4000/".)
-        // Production (Azure/AKS) — real Let's Encrypt cert; system trust anchors
-        // cover it, so no bundled CA needed.
-        buildConfigField("String", "API_BASE_URL", "\"https://api.gocheckpro.com/\"")
+        // Backend base URL, overridable per build:
+        //   gradle -PapiBaseUrl=https://inspection-api.apps-crc.testing/ :app:assembleDebug
+        // CRC: device resolves *.apps-crc.testing via the Mac's dnsmasq (Wi-Fi DNS =
+        // Mac LAN IP) + the Mac's :443 forwarder; CRC ingress CA is bundled
+        // (res/raw/crc_ca.crt) and trusted via network_security_config.
+        // Production (Azure/AKS) — real Let's Encrypt cert; no bundled CA needed.
+        val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "https://api.gocheckpro.com/"
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
     buildTypes {
         release { isMinifyEnabled = false }
