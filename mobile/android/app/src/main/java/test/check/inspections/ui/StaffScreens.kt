@@ -244,6 +244,7 @@ fun UsersScreen(backend: Backend, onBack: () -> Unit) {
     var users by remember { mutableStateOf<List<UserRef>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var showAdd by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<UserRef?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun load() {
@@ -268,7 +269,7 @@ fun UsersScreen(backend: Backend, onBack: () -> Unit) {
             LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(users) { u ->
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(onClick = { if (canAdd) editing = u }, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(u.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -292,6 +293,85 @@ fun UsersScreen(backend: Backend, onBack: () -> Unit) {
         AddUserDialog(backend, onDismiss = { showAdd = false }) {
             showAdd = false; scope.launch { load() }
         }
+    }
+    editing?.let { u ->
+        EditUserDialog(backend, u, isSelf = user?.id == u.id,
+            onDismiss = { editing = null },
+            onChanged = { editing = null; scope.launch { load() } })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditUserDialog(backend: Backend, u: UserRef, isSelf: Boolean, onDismiss: () -> Unit, onChanged: () -> Unit) {
+    var name by remember { mutableStateOf(u.name) }
+    var password by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(u.role) }
+    var discipline by remember { mutableStateOf(u.discipline ?: "CIVIL") }
+    var busy by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Edit user")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(u.email, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(name, { name = it }, label = { Text(tr("Name")) }, singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text(tr("Password (leave blank to keep)")) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
+                EnumDropdown(tr("Role"), listOf("INSPECTOR", "MANAGER", "ADMIN"), role,
+                    { it.lowercase().replaceFirstChar { c -> c.uppercase() } }) { role = it }
+                if (role == "INSPECTOR") {
+                    EnumDropdown(tr("Discipline"), DISCIPLINES, discipline, ::disciplineLabel) { discipline = it }
+                }
+                if (!isSelf) {
+                    TextButton(onClick = { confirmDelete = true }) { Text(tr("Delete"), color = IssueRed) }
+                }
+                error?.let { Text(it, color = IssueRed, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && !busy, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    try {
+                        backend.api.updateUser(u.id, UpdateUserBody(
+                            name = name.trim(), role = role,
+                            discipline = if (role == "INSPECTOR") discipline else null,
+                            password = password.ifBlank { null },
+                        ))
+                        onChanged()
+                    } catch (e: Exception) { error = Loc.str("Couldn't save — check your connection.") }
+                    busy = false
+                }
+            }) { Text(if (busy) "…" else tr("Save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } }
+    )
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(tr("Delete")) },
+            text = { Text(tr("Delete this user?")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        try {
+                            backend.api.deleteUser(u.id); onChanged()
+                        } catch (e: retrofit2.HttpException) {
+                            error = Loc.str(if (e.code() == 409) "Cannot delete: this user has inspection assignments."
+                                            else "Couldn't save — check your connection.")
+                        } catch (e: Exception) { error = Loc.str("Couldn't save — check your connection.") }
+                    }
+                }) { Text(tr("Delete")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Cancel")) } }
+        )
     }
 }
 

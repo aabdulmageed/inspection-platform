@@ -28,7 +28,10 @@ private val K_USER = stringPreferencesKey("user")
 
 /** Auth + networking singleton. Online-first. */
 class Backend(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    // encodeDefaults=false: omit null/default fields from request bodies. With
+    // encodeDefaults=true, UpdateItemBody(status = s) serialized note:null too,
+    // which cleared the item's note server-side on every status change.
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     val user = MutableStateFlow<AuthUser?>(null)
 
     @Volatile private var access: String? = null

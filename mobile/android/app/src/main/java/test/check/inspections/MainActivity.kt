@@ -55,7 +55,8 @@ fun App(backend: Backend) {
                 )
             }
             composable("detail/{id}") { entry ->
-                DetailScreen(backend, entry.arguments?.getString("id") ?: "") { nav.popBackStack() }
+                val id = entry.arguments?.getString("id") ?: ""
+                DetailScreen(backend, id, onEditTeam = { nav.navigate("assign/$id") }) { nav.popBackStack() }
             }
             composable("new") {
                 NewInspectionScreen(

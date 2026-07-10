@@ -59,6 +59,9 @@ data class ReviewComment(
 )
 
 @Serializable
+data class Report(val pdfUrl: String, val lang: String? = null, val generatedAt: String? = null)
+
+@Serializable
 data class InspectionDetail(
     val id: String,
     val status: String,
@@ -67,6 +70,7 @@ data class InspectionDetail(
     val rooms: List<Room> = emptyList(),
     val signatures: List<Signature> = emptyList(),
     val reviewComments: List<ReviewComment> = emptyList(),
+    val report: Report? = null,
 )
 
 @Serializable
@@ -103,3 +107,8 @@ data class UserRef(
     val name: String, val email: String, val password: String,
     val role: String, val discipline: String? = null,
 )
+@Serializable data class UpdateUserBody(
+    val name: String, val role: String,
+    val discipline: String? = null, val password: String? = null,
+)
+@Serializable data class RequestChangesBody(val text: String, val discipline: String? = null)

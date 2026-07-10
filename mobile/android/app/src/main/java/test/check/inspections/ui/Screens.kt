@@ -129,14 +129,34 @@ fun HomeScreen(
     var items by remember { mutableStateOf<List<InspectionSummary>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var date by remember { mutableStateOf(java.time.LocalDate.now()) }
+    var query by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(date) {
-        loading = true
+    // Reload whenever we come back to this screen (e.g. after signing in a detail).
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(date, refresh) {
+        loading = items.isEmpty()
         items = try {
             if (isInspector) backend.api.agenda(date.toString()) else backend.api.inspections()
-        } catch (e: Exception) { emptyList() }
+        } catch (e: Exception) { items }
         loading = false
+    }
+
+    val shown = items.filter { job ->
+        (query.isBlank() ||
+            job.property.client.name.contains(query, ignoreCase = true) ||
+            job.property.address.contains(query, ignoreCase = true)) &&
+            (statusFilter == null || job.status == statusFilter)
     }
 
     Scaffold(topBar = {
@@ -171,13 +191,48 @@ fun HomeScreen(
                     TextButton(onClick = { date = java.time.LocalDate.now() }) { Text(tr("Today")) }
                 }
             }
+            // Staff dashboard: stats, search, status filter (like the web).
+            if (isStaff) {
+                val inProg = items.count { it.status == "IN_PROGRESS" }
+                val comp = items.count { it.status == "COMPLETED" || it.status == "REPORTED" }
+                val issues = items.sumOf { it.issuesCount ?: 0 }
+                Column(Modifier.padding(horizontal = 12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(tr("Total") to items.size, tr("In progress") to inProg,
+                            tr("Completed") to comp, tr("Open issues") to issues).forEach { (lbl, v) ->
+                            Card(Modifier.weight(1f)) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text("$v", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                                        color = if (lbl == tr("Open issues") && v > 0) IssueRed else Navy)
+                                    Text(lbl, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        query, { query = it }, singleLine = true,
+                        placeholder = { Text(tr("Search customer or address…")) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = statusFilter == null, onClick = { statusFilter = null }, label = { Text(tr("All")) })
+                        listOf("DRAFT", "IN_PROGRESS", "IN_REVIEW", "COMPLETED", "REPORTED").forEach { s ->
+                            FilterChip(selected = statusFilter == s,
+                                onClick = { statusFilter = if (statusFilter == s) null else s },
+                                label = { Text(statusLabel(s)) })
+                        }
+                    }
+                }
+            }
             if (loading) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             } else {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (items.isEmpty()) item { Text(tr("Nothing to show."), color = Color.Gray) }
-                    items(items) { job -> JobCard(job) { onOpen(job.id) } }
+                    if (shown.isEmpty()) item { Text(tr("Nothing to show."), color = Color.Gray) }
+                    items(shown) { job -> JobCard(job) { onOpen(job.id) } }
                 }
             }
         }
@@ -235,7 +290,7 @@ fun SyncBanner(backend: Backend) {
 // MARK: Detail
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
+fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}, onBack: () -> Unit) {
     val user by backend.user.collectAsState()
     var detail by remember { mutableStateOf<InspectionDetail?>(null) }
     var activeRoom by remember { mutableStateOf<String?>(null) }
@@ -246,6 +301,10 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
     var confirmPhotoId by remember { mutableStateOf<String?>(null) }
     var confirmRoomId by remember { mutableStateOf<String?>(null) }
     var confirmItemId by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteInspection by remember { mutableStateOf(false) }
+    var showRequestChanges by remember { mutableStateOf(false) }
+    var generating by remember { mutableStateOf(false) }
+    var emailing by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -300,12 +359,47 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
 
     LaunchedEffect(id) { reload() }
 
+    // Kick off a PDF build on the server, then poll until the worker stores it.
+    fun generateReport() {
+        if (generating) return
+        generating = true
+        scope.launch {
+            val before = detail?.report?.generatedAt
+            try {
+                backend.api.generateReport(id, if (Loc.lang == "ar") "ar" else "en")
+                snackbar.showSnackbar(Loc.str("Generating report…"))
+                var done = false
+                var tries = 0
+                while (!done && tries < 30) {
+                    kotlinx.coroutines.delay(2500)
+                    tries++
+                    val d2 = runCatching { backend.api.inspection(id) }.getOrNull()
+                    if (d2?.report?.generatedAt != null && d2.report.generatedAt != before) {
+                        detail = d2; done = true
+                    }
+                }
+                snackbar.showSnackbar(Loc.str(if (done) "Report ready ✓" else "Could not generate the report"))
+            } catch (e: Exception) {
+                snackbar.showSnackbar(Loc.str("Could not generate the report"))
+            }
+            generating = false
+        }
+    }
+
+    val canManage = user?.role == "ADMIN" || user?.role == "MANAGER"
     val d = detail
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(title = { Text(tr("Inspection")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
+            TopAppBar(
+                title = { Text(tr("Inspection")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                actions = {
+                    if (canManage) IconButton(onClick = { confirmDeleteInspection = true }) {
+                        Icon(Icons.Default.Delete, tr("Delete inspection"), tint = Color.Gray)
+                    }
+                },
+            )
         },
     ) { pad ->
         if (d == null) { Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) { CircularProgressIndicator() }; return@Scaffold }
@@ -334,6 +428,38 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                 }
                 Text(d.property.address, color = Color.Gray)
                 if (locked) Text(tr("🔒 Approved & locked"), color = Green, fontWeight = FontWeight.Bold)
+                if (canManage) {
+                    Row(
+                        Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(onClick = { generateReport() }, enabled = !generating) {
+                            Text(if (generating) tr("Generating report…") else tr("Generate report"))
+                        }
+                        d.report?.let { rep ->
+                            OutlinedButton(onClick = {
+                                context.startActivity(android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW, Uri.parse(rep.pdfUrl)))
+                            }) { Text(tr("Download report")) }
+                            OutlinedButton(enabled = !emailing, onClick = {
+                                emailing = true
+                                scope.launch {
+                                    try {
+                                        backend.api.emailReport(id, if (Loc.lang == "ar") "ar" else "en")
+                                        snackbar.showSnackbar(Loc.str("Report emailed ✓"))
+                                    } catch (e: Exception) { snackbar.showSnackbar(Loc.str("Could not send the email")) }
+                                    emailing = false
+                                }
+                            }) { Text(if (emailing) "…" else tr("Email to customer")) }
+                        }
+                        if (!locked) {
+                            OutlinedButton(onClick = { onEditTeam(id) }) { Text(tr("Edit schedule & team")) }
+                        }
+                        if (d.status == "IN_REVIEW") {
+                            OutlinedButton(onClick = { showRequestChanges = true }) { Text(tr("Request changes")) }
+                        }
+                    }
+                }
             } }
 
             // Manager feedback (request-changes comments) — inspectors need to see these.
@@ -626,6 +752,64 @@ fun DetailScreen(backend: Backend, id: String, onBack: () -> Unit) {
                     }) { Text(tr("Delete")) }
                 },
                 dismissButton = { TextButton(onClick = { confirmItemId = null }) { Text(tr("Cancel")) } }
+            )
+        }
+
+        if (showRequestChanges) {
+            var text by remember { mutableStateOf("") }
+            var target by remember { mutableStateOf<String?>(null) }
+            var targetOpen by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showRequestChanges = false },
+                title = { Text(tr("Request changes")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(text, { text = it }, minLines = 3,
+                            placeholder = { Text(tr("Write your comment for the inspector…")) })
+                        Box {
+                            OutlinedButton(onClick = { targetOpen = true }) {
+                                Text(target?.let { disciplineLabel(it) } ?: tr("Whole team"))
+                            }
+                            DropdownMenu(expanded = targetOpen, onDismissRequest = { targetOpen = false }) {
+                                DropdownMenuItem(text = { Text(tr("Whole team")) }, onClick = { target = null; targetOpen = false })
+                                DISCIPLINES.forEach { dd ->
+                                    DropdownMenuItem(text = { Text(disciplineLabel(dd)) }, onClick = { target = dd; targetOpen = false })
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = text.isNotBlank(), onClick = {
+                        val t = text.trim(); showRequestChanges = false
+                        scope.launch {
+                            try {
+                                backend.api.requestChanges(id, RequestChangesBody(t, target))
+                                snackbar.showSnackbar(Loc.str("Sent back ✓"))
+                            } catch (e: Exception) { snackbar.showSnackbar(Loc.str("Couldn't save — check your connection.")) }
+                            if (backend.online.value) reload()
+                        }
+                    }) { Text(tr("Send back")) }
+                },
+                dismissButton = { TextButton(onClick = { showRequestChanges = false }) { Text(tr("Cancel")) } }
+            )
+        }
+
+        if (confirmDeleteInspection) {
+            AlertDialog(
+                onDismissRequest = { confirmDeleteInspection = false },
+                title = { Text(tr("Delete inspection")) },
+                text = { Text(tr("Delete this inspection and its report? This cannot be undone.")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDeleteInspection = false
+                        scope.launch {
+                            try { backend.api.deleteInspection(id); onBack() }
+                            catch (e: Exception) { snackbar.showSnackbar(Loc.str("Couldn't save — check your connection.")) }
+                        }
+                    }) { Text(tr("Delete")) }
+                },
+                dismissButton = { TextButton(onClick = { confirmDeleteInspection = false }) { Text(tr("Cancel")) } }
             )
         }
 
