@@ -73,6 +73,7 @@ private fun Request.isReplayableWrite(): Boolean {
     val p = url.encodedPath
     return when {
         method == "PATCH" && p.contains("/items/") -> true
+        method == "PATCH" && p.contains("/photos/") -> true // per-photo note
         method == "POST" && p.endsWith("/sign") -> true
         method == "POST" && p.endsWith("/photos") -> true
         method == "DELETE" && p.contains("/photos/") -> true

@@ -50,6 +50,15 @@ data class Room(val id: String, val name: String, val items: List<Item> = emptyL
 data class Signature(val id: String, val discipline: String? = null, val isManager: Boolean = false, val imageUrl: String)
 
 @Serializable
+data class ReviewComment(
+    val id: String,
+    val authorName: String,
+    val discipline: String? = null,
+    val text: String,
+    val createdAt: String? = null,
+)
+
+@Serializable
 data class InspectionDetail(
     val id: String,
     val status: String,
@@ -57,6 +66,7 @@ data class InspectionDetail(
     val assignments: List<Assignment> = emptyList(),
     val rooms: List<Room> = emptyList(),
     val signatures: List<Signature> = emptyList(),
+    val reviewComments: List<ReviewComment> = emptyList(),
 )
 
 @Serializable
