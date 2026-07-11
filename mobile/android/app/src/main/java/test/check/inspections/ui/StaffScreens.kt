@@ -6,7 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
@@ -42,17 +42,16 @@ fun NewInspectionScreen(backend: Backend, onAssign: (String) -> Unit, onBack: ()
     var propertyType by remember { mutableStateOf("APARTMENT") }
     var inspectionType by remember { mutableStateOf("pre-purchase") }
     var coords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var showMap by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var showMap by remember { mutableStateOf(value = false) }
+    var busy by remember { mutableStateOf(value = false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     if (showMap) {
         MapPicker(
             initial = coords ?: (33.3152 to 44.3661),
-            onPick = { la, ln -> coords = la to ln; showMap = false },
-            onClose = { showMap = false },
-        )
+            onPick = { la, ln -> coords = la to ln; showMap = false }
+        ) { showMap = false }
         return
     }
 
@@ -61,24 +60,27 @@ fun NewInspectionScreen(backend: Backend, onAssign: (String) -> Unit, onBack: ()
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(tr("New Inspection")) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
             actions = {
-                TextButton(enabled = valid && !busy, onClick = {
-                    busy = true; error = null
-                    scope.launch {
-                        try {
-                            val r = backend.api.createDraft(
-                                CreateDraftBody(
-                                    customer = CustomerInput(name.trim(), phone.ifBlank { null }, email.ifBlank { null }),
-                                    property = PropertyInput(address.trim(), propertyType, coords?.first, coords?.second),
-                                    type = inspectionType.trim(),
+                TextButton(
+                    enabled = valid && !busy,
+                    onClick = {
+                        busy = true; error = null
+                        scope.launch {
+                            try {
+                                val r = backend.api.createDraft(
+                                    CreateDraftBody(
+                                        customer = CustomerInput(name.trim(), phone.ifBlank { null }, email.ifBlank { null }),
+                                        property = PropertyInput(address.trim(), propertyType, coords?.first, coords?.second),
+                                        type = inspectionType.trim(),
+                                    )
                                 )
-                            )
-                            onAssign(r.id)
-                        } catch (e: Exception) { error = Loc.str("Couldn't create the draft.") }
-                        busy = false
+                                onAssign(r.id)
+                            } catch (_: Exception) { error = Loc.str("Couldn't create the draft.") }
+                            busy = false
+                        }
                     }
-                }) { Text(if (busy) "…" else tr("Next")) }
+                ) { Text(if (busy) "…" else tr("Next")) }
             }
         )
     }) { pad ->
@@ -112,8 +114,8 @@ fun NewInspectionScreen(backend: Backend, onAssign: (String) -> Unit, onBack: ()
 @Composable
 fun MapPicker(initial: Pair<Double, Double>, onPick: (Double, Double) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    var lat by remember { mutableStateOf(initial.first) }
-    var lng by remember { mutableStateOf(initial.second) }
+    var lat by remember { mutableDoubleStateOf(initial.first) }
+    var lng by remember { mutableDoubleStateOf(initial.second) }
 
     LaunchedEffect(Unit) {
         Configuration.getInstance().userAgentValue = context.packageName
@@ -162,18 +164,18 @@ fun AssignTeamScreen(backend: Backend, id: String, onDone: () -> Unit, onBack: (
     var inspectors by remember { mutableStateOf<List<UserRef>>(emptyList()) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     val picked = remember { mutableStateMapOf<String, String>() } // discipline -> inspectorId
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(value = false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        inspectors = try { backend.api.users().filter { it.role == "INSPECTOR" } } catch (e: Exception) { emptyList() }
+        inspectors = try { backend.api.users().filter { it.role == "INSPECTOR" } } catch (_: Exception) { emptyList() }
     }
 
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(tr("Assign Team")) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
             actions = {
                 TextButton(enabled = !busy, onClick = {
                     busy = true; error = null
@@ -183,7 +185,7 @@ fun AssignTeamScreen(backend: Backend, id: String, onDone: () -> Unit, onBack: (
                                 .map { (d, i) -> AssignInput(d, i) }
                             backend.api.assignTeam(id, AssignTeamBody(scheduledAt = date, assignments = assignments))
                             onDone()
-                        } catch (e: Exception) { error = Loc.str("Couldn't save the assignment.") }
+                        } catch (_: Exception) { error = Loc.str("Couldn't save the assignment.") }
                         busy = false
                     }
                 }) { Text(if (busy) tr("Saving…") else tr("Save")) }
@@ -258,7 +260,7 @@ fun UsersScreen(backend: Backend, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(tr("Team")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
                 actions = { if (canAdd) IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.PersonAdd, "Add user") } }
             )
         }
@@ -383,10 +385,10 @@ private fun AddUserDialog(backend: Backend, onDismiss: () -> Unit, onCreated: ()
     var password by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("INSPECTOR") }
     var discipline by remember { mutableStateOf("CIVIL") }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(value = false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val valid = name.isNotBlank() && email.contains("@") && password.length >= 6
+    val valid = name.isNotBlank() && (email.contains("@")) && (password.length >= 6)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -432,7 +434,7 @@ private fun EnumDropdown(label: String, options: List<String>, selected: String,
         OutlinedTextField(
             value = display(selected), onValueChange = {}, readOnly = true, label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.menuAnchor().fillMaxWidth()
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { o ->
@@ -451,7 +453,7 @@ private fun InspectorDropdown(label: String, options: List<UserRef>, selectedId:
         OutlinedTextField(
             value = selectedName, onValueChange = {}, readOnly = true, label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.menuAnchor().fillMaxWidth()
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text(tr("— none —")) }, onClick = { onSelect(null); open = false })

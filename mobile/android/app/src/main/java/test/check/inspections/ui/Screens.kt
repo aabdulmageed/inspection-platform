@@ -1,9 +1,7 @@
 package test.check.inspections.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -29,9 +27,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import test.check.inspections.data.*
+import kotlin.time.Duration.Companion.milliseconds
 
 val Navy = Color(0xFF134486)
 val Green = Color(0xFF39B045)
@@ -61,13 +61,27 @@ internal val DISCIPLINES = listOf("CIVIL", "ELECTRICAL", "PLUMBING", "PEST_OTHER
 internal val PROPERTY_TYPES = listOf("APARTMENT", "HOUSE")
 internal fun propertyTypeLabel(t: String) = Loc.str(when (t) { "APARTMENT" -> "Apartment"; "HOUSE" -> "House"; else -> t })
 
-internal fun disciplineLabel(d: String) = Loc.str(when (d) {
-    "CIVIL" -> "Civil"; "ELECTRICAL" -> "Electrical"; "PLUMBING" -> "Plumbing"; "PEST_OTHER" -> "Pest / Other"; else -> d
-})
-internal fun statusLabel(s: String) = Loc.str(when (s) {
-    "DRAFT" -> "Draft"; "IN_PROGRESS" -> "In progress"; "IN_REVIEW" -> "In review"
-    "COMPLETED" -> "Completed"; "REPORTED" -> "Reported"; "PENDING" -> "Pending"; "SIGNED" -> "Signed"; else -> s
-})
+internal fun disciplineLabel(d: String) = Loc.str(
+    when (d) {
+        "CIVIL" -> "Civil"
+        "ELECTRICAL" -> "Electrical"
+        "PLUMBING" -> "Plumbing"
+        "PEST_OTHER" -> "Pest / Other"
+        else -> d
+    }
+)
+internal fun statusLabel(s: String) = Loc.str(
+    when (s) {
+        "DRAFT" -> "Draft"
+        "IN_PROGRESS" -> "In progress"
+        "IN_REVIEW" -> "In review"
+        "COMPLETED" -> "Completed"
+        "REPORTED" -> "Reported"
+        "PENDING" -> "Pending"
+        "SIGNED" -> "Signed"
+        else -> s
+    }
+)
 
 // MARK: Login
 @Composable
@@ -75,7 +89,7 @@ fun LoginScreen(backend: Backend) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(value = false) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -85,8 +99,12 @@ fun LoginScreen(backend: Backend) {
     ) {
         Icon(Icons.Default.Home, null, tint = Navy, modifier = Modifier.size(48.dp))
         Text(tr("CHECK House Inspections"), color = Color.Gray, modifier = Modifier.padding(bottom = 24.dp))
-        Text(tr("Sign in"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth())
+        Text(
+            tr("Sign in"),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth()
+        )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(email, { email = it }, label = { Text(tr("Email")) },
             keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
@@ -101,7 +119,8 @@ fun LoginScreen(backend: Backend) {
                 busy = true; error = null
                 scope.launch {
                     try { backend.login(email.trim(), password) }
-                    catch (e: Exception) { error = Loc.str("Invalid email or password") }
+                    catch (_: java.io.IOException) { error = Loc.str("Can't reach the server.") }
+                    catch (_: Exception) { error = Loc.str("Invalid email or password") }
                     busy = false
                 }
             },
@@ -125,9 +144,9 @@ fun HomeScreen(
 ) {
     val user by backend.user.collectAsState()
     val isInspector = user?.role == "INSPECTOR"
-    val isStaff = user?.role == "ADMIN" || user?.role == "MANAGER"
+    val isStaff = (user?.role == "ADMIN") || (user?.role == "MANAGER")
     var items by remember { mutableStateOf<List<InspectionSummary>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(value = true) }
     var date by remember { mutableStateOf(java.time.LocalDate.now()) }
     var query by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf<String?>(null) }
@@ -135,7 +154,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     // Reload whenever we come back to this screen (e.g. after signing in a detail).
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
@@ -148,15 +167,15 @@ fun HomeScreen(
         loading = items.isEmpty()
         items = try {
             if (isInspector) backend.api.agenda(date.toString()) else backend.api.inspections()
-        } catch (e: Exception) { items }
+        } catch (_: Exception) { items }
         loading = false
     }
 
     val shown = items.filter { job ->
-        (query.isBlank() ||
+        ((query.isBlank() ||
             job.property.client.name.contains(query, ignoreCase = true) ||
             job.property.address.contains(query, ignoreCase = true)) &&
-            (statusFilter == null || job.status == statusFilter)
+            ((statusFilter == null) || (job.status == statusFilter)))
     }
 
     Scaffold(topBar = {
@@ -181,8 +200,8 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { date = date.minusDays(1) }) { Icon(Icons.Default.ChevronLeft, "previous day") }
                     Text(
-                        date.format(java.time.format.DateTimeFormatter.ofPattern(
-                            "EEE, d MMM yyyy", java.util.Locale(if (Loc.lang == "ar") "ar" else "en"))),
+                    date.format(java.time.format.DateTimeFormatter.ofPattern(
+                        "EEE, d MMM yyyy", java.util.Locale(if (Loc.lang == "ar") "ar" else "en"))),
                         fontWeight = FontWeight.SemiBold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.weight(1f),
@@ -202,8 +221,8 @@ fun HomeScreen(
                             tr("Completed") to comp, tr("Open issues") to issues).forEach { (lbl, v) ->
                             Card(Modifier.weight(1f)) {
                                 Column(Modifier.padding(10.dp)) {
-                                    Text("$v", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                                        color = if (lbl == tr("Open issues") && v > 0) IssueRed else Navy)
+                                    Text(v.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                                color = if (lbl == tr("Open issues") && v > 0) IssueRed else Navy)
                                     Text(lbl, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                                 }
                             }
@@ -294,9 +313,9 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
     val user by backend.user.collectAsState()
     var detail by remember { mutableStateOf<InspectionDetail?>(null) }
     var activeRoom by remember { mutableStateOf<String?>(null) }
-    var signing by remember { mutableStateOf(false) }
-    var showAddRoom by remember { mutableStateOf(false) }
-    var showAddCheck by remember { mutableStateOf(false) }
+    var signing by remember { mutableStateOf(value = false) }
+    var showAddRoom by remember { mutableStateOf(value = false) }
+    var showAddCheck by remember { mutableStateOf(value = false) }
     var lightboxUrl by remember { mutableStateOf<String?>(null) }
     var confirmPhotoId by remember { mutableStateOf<String?>(null) }
     var confirmRoomId by remember { mutableStateOf<String?>(null) }
@@ -314,7 +333,7 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
     var photoItemId by remember { mutableStateOf<String?>(null) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    suspend fun reload() { detail = try { backend.api.inspection(id) } catch (e: Exception) { detail } }
+    suspend fun reload() { detail = try { backend.api.inspection(id) } catch (_: Exception) { detail } }
     // Optimistic local status edit so offline changes don't blink back.
     fun patchStatus(itemId: String, s: String) {
         val cur = detail ?: return
@@ -340,10 +359,9 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
             r.copy(items = r.items.map { if (it.id == itemId) it.copy(note = note) else it })
         })
     }
-    // Run a write; surface failures instead of swallowing them, then refresh.
     fun runApi(block: suspend () -> Unit) {
         scope.launch {
-            try { block() } catch (e: Exception) {
+            try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() } } catch (_: Exception) {
                 snackbar.showSnackbar(Loc.str("Couldn't save — check your connection."))
             }
             if (backend.online.value) reload()
@@ -351,10 +369,10 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) cameraUri?.let { pendingBitmap = decodeBitmap(context, it) }
+        if (ok) cameraUri?.let { uri -> scope.launch { pendingBitmap = decodeBitmap(context, uri) } }
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { pendingBitmap = decodeBitmap(context, it) }
+        uri?.let { scope.launch { pendingBitmap = decodeBitmap(context, it) } }
     }
 
     LaunchedEffect(id) { reload() }
@@ -371,7 +389,7 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
                 var done = false
                 var tries = 0
                 while (!done && tries < 30) {
-                    kotlinx.coroutines.delay(2500)
+                    kotlinx.coroutines.delay(2500.milliseconds)
                     tries++
                     val d2 = runCatching { backend.api.inspection(id) }.getOrNull()
                     if (d2?.report?.generatedAt != null && d2.report.generatedAt != before) {
@@ -379,7 +397,7 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
                     }
                 }
                 snackbar.showSnackbar(Loc.str(if (done) "Report ready ✓" else "Could not generate the report"))
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 snackbar.showSnackbar(Loc.str("Could not generate the report"))
             }
             generating = false
@@ -393,7 +411,7 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
         topBar = {
             TopAppBar(
                 title = { Text(tr("Inspection")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
                 actions = {
                     if (canManage) IconButton(onClick = { confirmDeleteInspection = true }) {
                         Icon(Icons.Default.Delete, tr("Delete inspection"), tint = Color.Gray)
@@ -439,7 +457,7 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
                         d.report?.let { rep ->
                             OutlinedButton(onClick = {
                                 context.startActivity(android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW, Uri.parse(rep.pdfUrl)))
+                                    android.content.Intent.ACTION_VIEW, rep.pdfUrl.toUri()))
                             }) { Text(tr("Download report")) }
                             OutlinedButton(enabled = !emailing, onClick = {
                                 emailing = true
@@ -538,8 +556,11 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
                                         }
                                     },
                             )
-                        } else if (!item.note.isNullOrEmpty()) {
-                            Text(item.note!!, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                        } else {
+                            val note = item.note
+                            if (!note.isNullOrEmpty()) {
+                                Text(note, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                            }
                         }
                         if (item.photos.isNotEmpty()) {
                             Row(
@@ -586,11 +607,14 @@ fun DetailScreen(backend: Backend, id: String, onEditTeam: (String) -> Unit = {}
                                                         }
                                                     }
                                             )
-                                        } else if (!p.note.isNullOrEmpty()) {
-                                            Text(
-                                                p.note!!, style = MaterialTheme.typography.bodySmall, color = Color.Gray,
-                                                modifier = Modifier.width(96.dp).padding(top = 4.dp)
-                                            )
+                                        } else {
+                                            val photoNote = p.note
+                                            if (!photoNote.isNullOrEmpty()) {
+                                                Text(
+                                                    photoNote, style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+                                                    modifier = Modifier.width(96.dp).padding(top = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

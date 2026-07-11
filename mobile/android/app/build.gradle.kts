@@ -23,6 +23,11 @@ android {
         // Production (Azure/AKS) — real Let's Encrypt cert; no bundled CA needed.
         val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "https://api.gocheckpro.com/"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        // Dev convenience: when set, *.apps-crc.testing resolves to this IP inside
+        // the app (no dnsmasq / phone-DNS setup needed to reach a CRC on the Mac):
+        //   gradle -PcrcLanIp=192.168.x.x -PapiBaseUrl=https://inspection-api.apps-crc.testing/ :app:assembleDebug
+        val crcLanIp = (project.findProperty("crcLanIp") as String?) ?: ""
+        buildConfigField("String", "CRC_LAN_IP", "\"$crcLanIp\"")
     }
     buildTypes {
         release { isMinifyEnabled = false }

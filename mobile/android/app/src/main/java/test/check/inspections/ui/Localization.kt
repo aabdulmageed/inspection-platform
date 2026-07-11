@@ -1,6 +1,7 @@
 package test.check.inspections.ui
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,7 +31,7 @@ object Loc {
 
     fun set(ctx: Context, l: String) {
         lang = l
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, l).apply()
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit(commit = false) { putString(KEY, l) }
     }
 
     fun toggle(ctx: Context) = set(ctx, if (lang == "ar") "en" else "ar")
@@ -49,6 +50,7 @@ object Loc {
         "Password" to "كلمة المرور",
         "Demo: admin@check.test / password123" to "تجريبي: admin@check.test / password123",
         "Invalid email or password" to "البريد الإلكتروني أو كلمة المرور غير صحيحة",
+        "Can't reach the server." to "تعذّر الوصول إلى الخادم.",
         // Home / nav
         "Log out" to "تسجيل الخروج",
         "Sync now" to "مزامنة الآن",

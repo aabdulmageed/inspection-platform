@@ -19,6 +19,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Loc.init(applicationContext)
         val backend = Backend(applicationContext)
+        // Photos (Coil) must use the same DNS pinning as the API clients so
+        // MinIO photo URLs load against a local CRC cluster too.
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(applicationContext).okHttpClient(backend.imageClient).build()
+        )
         setContent {
             // Mirror the whole UI right-to-left in Arabic; recomposes on switch.
             CompositionLocalProvider(
