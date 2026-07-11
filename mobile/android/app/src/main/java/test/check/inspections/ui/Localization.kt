@@ -49,6 +49,7 @@ object Loc {
         "Password" to "كلمة المرور",
         "Demo: admin@check.test / password123" to "تجريبي: admin@check.test / password123",
         "Invalid email or password" to "البريد الإلكتروني أو كلمة المرور غير صحيحة",
+        "Can't reach the server." to "تعذّر الوصول إلى الخادم.",
         // Home / nav
         "Log out" to "تسجيل الخروج",
         "Sync now" to "مزامنة الآن",

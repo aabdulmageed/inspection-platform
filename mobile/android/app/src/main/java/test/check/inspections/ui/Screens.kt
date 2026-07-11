@@ -101,6 +101,7 @@ fun LoginScreen(backend: Backend) {
                 busy = true; error = null
                 scope.launch {
                     try { backend.login(email.trim(), password) }
+                    catch (e: java.io.IOException) { error = Loc.str("Can't reach the server.") }
                     catch (e: Exception) { error = Loc.str("Invalid email or password") }
                     busy = false
                 }

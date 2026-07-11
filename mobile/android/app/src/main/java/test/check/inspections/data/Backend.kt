@@ -45,6 +45,18 @@ class Backend(private val context: Context) {
     val online: StateFlow<Boolean> = connectivity.online
     val pendingCount: StateFlow<Int> = outbox.count
 
+    // Dev builds can pin *.apps-crc.testing to the Mac's LAN IP so the phone
+    // reaches a local CRC cluster without dnsmasq or phone DNS changes.
+    private val crcDns = object : Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> =
+            if (BuildConfig.CRC_LAN_IP.isNotEmpty() && hostname.endsWith("apps-crc.testing"))
+                listOf(java.net.InetAddress.getByName(BuildConfig.CRC_LAN_IP))
+            else Dns.SYSTEM.lookup(hostname)
+    }
+
+    /** Unauthenticated client with the same DNS pinning — used by Coil for photos. */
+    val imageClient: OkHttpClient by lazy { OkHttpClient.Builder().dns(crcDns).build() }
+
     private val authInterceptor = Interceptor { chain ->
         val req = chain.request().newBuilder()
         access?.let { req.header("Authorization", "Bearer $it") }
@@ -63,16 +75,17 @@ class Backend(private val context: Context) {
     }
 
     // A bare client (no auth) used for login + refresh.
-    private val plainApi: Api = retrofit(OkHttpClient.Builder().build())
+    private val plainApi: Api = retrofit(OkHttpClient.Builder().dns(crcDns).build())
 
     // Client used to replay queued writes — auth, but no offline-queue interceptor.
     private val replayClient: OkHttpClient by lazy {
-        OkHttpClient.Builder().addInterceptor(authInterceptor).authenticator(refreshAuthenticator).build()
+        OkHttpClient.Builder().dns(crcDns).addInterceptor(authInterceptor).authenticator(refreshAuthenticator).build()
     }
 
     // The authenticated client: token + refresh, GET disk-cache, and offline write queue.
     private val authedApi: Api by lazy {
         val client = OkHttpClient.Builder()
+            .dns(crcDns)
             .cache(Cache(File(context.cacheDir, "http_cache"), 25L * 1024 * 1024))
             .addInterceptor(authInterceptor)
             .addInterceptor(cachePolicyInterceptor { connectivity.online.value })
