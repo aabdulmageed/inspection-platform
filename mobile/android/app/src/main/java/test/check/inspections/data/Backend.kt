@@ -62,15 +62,18 @@ class Backend(private val context: Context) {
         access?.let { req.header("Authorization", "Bearer $it") }
         chain.proceed(req.build())
     }
-    private val refreshAuthenticator = object : Authenticator {
-        override fun authenticate(route: Route?, response: Response): Request? {
-            if (responseCount(response) >= 2) return null
-            val rt = refresh ?: return null
-            return try {
-                val r = kotlinx.coroutines.runBlocking { plainApi.refresh(RefreshBody(rt)) }
-                persist(r)
-                response.request.newBuilder().header("Authorization", "Bearer ${r.accessToken}").build()
-            } catch (e: Exception) { null }
+    private val refreshAuthenticator = Authenticator { _, response ->
+        if (responseCount(response) >= 2) return@Authenticator null
+        val rt = refresh ?: return@Authenticator null
+        try {
+            val r = kotlinx.coroutines.runBlocking {
+                val res = plainApi.refresh(RefreshBody(rt))
+                persist(res)
+                res
+            }
+            response.request.newBuilder().header("Authorization", "Bearer ${r.accessToken}").build()
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -104,14 +107,16 @@ class Backend(private val context: Context) {
     }
 
     /** Replay queued writes oldest-first; drop poison (4xx), stop on connectivity loss. */
-    suspend fun flushOutbox() {
-        if (!connectivity.online.value) return
+    suspend fun flushOutbox() = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (!connectivity.online.value) return@withContext
         for (op in outbox.all()) {
             try {
                 replayClient.newCall(op.toRequest()).execute().use { r ->
-                    if (r.isSuccessful || r.code in 400..499) outbox.removeFirst() else return
+                    if (r.isSuccessful || (r.code in 400..499)) outbox.removeFirst() else return@withContext
                 }
-            } catch (e: IOException) { return }
+            } catch (e: IOException) {
+                return@withContext
+            }
         }
     }
 
@@ -137,13 +142,11 @@ class Backend(private val context: Context) {
         prefs[K_USER]?.let { user.value = runCatching { json.decodeFromString<AuthUser>(it) }.getOrNull() }
     }
 
-    private fun persist(r: LoginResponse) {
+    private suspend fun persist(r: LoginResponse) {
         access = r.accessToken; refresh = r.refreshToken; user.value = r.user
-        kotlinx.coroutines.runBlocking {
-            context.dataStore.edit {
-                it[K_ACCESS] = r.accessToken; it[K_REFRESH] = r.refreshToken
-                it[K_USER] = json.encodeToString(AuthUser.serializer(), r.user)
-            }
+        context.dataStore.edit {
+            it[K_ACCESS] = r.accessToken; it[K_REFRESH] = r.refreshToken
+            it[K_USER] = json.encodeToString(AuthUser.serializer(), r.user)
         }
     }
 

@@ -17,3 +17,4 @@ mobile/android/build/
 mobile/android/app/build/
 mobile/ios/**/xcuserdata/
 mobile/ios/DerivedData/
+mobile/android/.idea/

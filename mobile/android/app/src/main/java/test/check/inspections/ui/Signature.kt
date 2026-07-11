@@ -17,11 +17,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 
 @Composable
 fun SignatureDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    val strokes = remember { mutableStateListOf<MutableList<Offset>>() }
+    val strokes = remember { mutableStateListOf<androidx.compose.runtime.snapshots.SnapshotStateList<Offset>>() }
     var size by remember { mutableStateOf(IntSize.Zero) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -34,9 +35,11 @@ fun SignatureDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
                         .onSizeChanged { size = it }
                         .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragStart = { off -> strokes.add(mutableListOf(off)) },
-                                onDrag = { change, _ -> strokes.lastOrNull()?.add(change.position); change.consume() }
-                            )
+                                onDragStart = { off -> strokes.add(mutableStateListOf(off)) },
+                            ) { change, _ ->
+                                strokes.lastOrNull()?.add(change.position)
+                                change.consume()
+                            }
                         }
                 ) {
                     strokes.forEach { s ->
@@ -50,8 +53,10 @@ fun SignatureDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
                     TextButton(onClick = { strokes.clear() }) { Text(tr("Clear")) }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text(tr("Cancel")) }
-                    Button(onClick = { onSave(rasterize(strokes, size)) },
-                        enabled = strokes.isNotEmpty()) { Text(tr("Save")) }
+                    Button(
+                        onClick = { onSave(rasterize(strokes, size)) },
+                        enabled = strokes.isNotEmpty()
+                    ) { Text(tr("Save")) }
                 }
             }
         }
@@ -61,7 +66,7 @@ fun SignatureDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
 private fun rasterize(strokes: List<List<Offset>>, size: IntSize): String {
     val w = if (size.width > 0) size.width else 600
     val h = if (size.height > 0) size.height else 220
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bmp)
     canvas.drawColor(android.graphics.Color.WHITE)
     val paint = Paint().apply {

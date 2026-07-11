@@ -21,9 +21,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -38,15 +37,15 @@ fun createCameraUri(context: Context): Uri {
 
 /** Decode and downscale to a max edge so drawing stays smooth and uploads stay small.
  *  Full-res camera photos (12 MP+) make the annotate canvas lag badly. */
-fun decodeBitmap(context: Context, uri: Uri): Bitmap? {
-    val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+suspend fun decodeBitmap(context: Context, uri: Uri): Bitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
     val maxEdge = 1600
     val longest = maxOf(raw.width, raw.height)
-    if (longest <= maxEdge) return raw
-    val scale = maxEdge.toFloat() / longest
-    val scaled = Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true)
+    if (longest <= maxEdge) return@withContext raw
+    val scaleFactor = maxEdge.toFloat() / longest
+    val scaled = raw.scale((raw.width * scaleFactor).toInt(), (raw.height * scaleFactor).toInt(), filter = true)
     if (scaled != raw) raw.recycle()
-    return scaled
+    scaled
 }
 
 fun bitmapToPart(bmp: Bitmap): MultipartBody.Part {
@@ -76,29 +75,32 @@ fun AnnotateOverlay(bitmap: Bitmap, onCancel: () -> Unit, onSave: (Bitmap) -> Un
         Column(Modifier.fillMaxSize()) {
                 BoxWithConstraints(
                     Modifier.fillMaxWidth().weight(1f).padding(8.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     val density = LocalDensity.current
-                    val maxWpx = with(density) { maxWidth.toPx() }
-                    val maxHpx = with(density) { maxHeight.toPx() }
+                    val maxWpx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
+                    val maxHpx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
                     // Fit the bitmap inside the available area, preserving its ratio.
-                    val dispW = if (maxWpx / maxHpx > ratio) maxHpx * ratio else maxWpx
-                    val dispH = if (maxWpx / maxHpx > ratio) maxHpx else maxWpx / ratio
+                    val dispW = if ((maxWpx / maxHpx) > ratio) maxHpx * ratio else maxWpx
+                    val dispH = if ((maxWpx / maxHpx) > ratio) maxHpx else maxWpx / ratio
                     // The image box is sized to the EXACT displayed rect, so the
                     // drawing canvas overlays the photo 1:1 (no letterbox drift).
                     Box(Modifier.size(with(density) { dispW.toDp() }, with(density) { dispH.toDp() })) {
                         androidx.compose.foundation.Image(
                             bitmap = bitmap.asImageBitmap(), contentDescription = null,
-                            contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize()
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
                         )
                         Canvas(
                             Modifier.fillMaxSize()
                                 .onSizeChanged { canvasSize = it }
                                 .pointerInput(Unit) {
                                     detectDragGestures(
-                                        onDragStart = { strokes.add(mutableStateListOf(it)) },
-                                        onDrag = { change, _ -> strokes.lastOrNull()?.add(change.position); change.consume() }
-                                    )
+                                        onDragStart = { strokes.add(mutableStateListOf(it)) }
+                                    ) { change, _ ->
+                                        strokes.lastOrNull()?.add(change.position)
+                                        change.consume()
+                                    }
                                 }
                         ) {
                             strokes.forEach { s ->
@@ -107,8 +109,13 @@ fun AnnotateOverlay(bitmap: Bitmap, onCancel: () -> Unit, onSave: (Bitmap) -> Un
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF1A1A1A))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     TextButton(onClick = { strokes.clear() }) { Text(tr("Clear"), color = Color.White) }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = onCancel) { Text(tr("Cancel"), color = Color.White) }
@@ -121,7 +128,7 @@ fun AnnotateOverlay(bitmap: Bitmap, onCancel: () -> Unit, onSave: (Bitmap) -> Un
 /** Bake the on-screen strokes (canvas coords) onto a copy of the original bitmap. */
 private fun flatten(src: Bitmap, strokes: List<List<Offset>>, canvas: IntSize): Bitmap {
     val out = src.copy(Bitmap.Config.ARGB_8888, true)
-    if (canvas.width == 0 || canvas.height == 0) return out
+    if ((canvas.width == 0) || (canvas.height == 0)) return out
     // Independent X/Y scales: maps canvas coords → bitmap coords correctly even
     // if the canvas isn't a perfect ratio match.
     val sx = out.width.toFloat() / canvas.width.toFloat()
